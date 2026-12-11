@@ -1,0 +1,247 @@
+name: ghost
+tags:
+- user
+description: 'Professional publishing and newsletter platform: browser admin editor, member subscriptions, themes, and public content APIs.'
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: "0.6.8"
+  ecosystem_realm:
+    from_version: "0.6.8"
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    kind: resource
+    link: $core.vs.variables.$realm_ingress_ipv4
+resources:
+  $core.compute.nodes:
+    ghost_node:
+      name: ghost
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $ghost.imports.$var_default_cores:value
+      ram: $ghost.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.ghost }}"
+          label: root
+        - size: $core.vs.variables.$ghost_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    ghost_realm_public_record:
+      name: ghost_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags: [user]
+    ghost_realm_ingress_ipv4:
+      name: ghost_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    ghost_realm_public_scheme:
+      name: ghost_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    ghost_data_disk_size:
+      name: ghost_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    ghost_realm_public_record:
+      name: ghost_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$ghost_realm_public_record:uuid
+      value: ghost
+    ghost_realm_ingress_ipv4:
+      name: ghost_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$ghost_realm_ingress_ipv4:uuid
+      value: $ghost.imports.$var_realm_ingress_ipv4:value
+    ghost_realm_public_scheme:
+      name: ghost_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$ghost_realm_public_scheme:uuid
+      value: https
+    ghost_data_disk_size:
+      name: ghost data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$ghost_data_disk_size:uuid
+  $core.config.configs:
+    ghost_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/ghost/ghost.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$ghost_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_ghost-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # Public site URL including scheme; Ghost builds all links, CORS origins and allowed hosts from it. Taken from the realm's published address (same scheme + name as EXORDOS_PUBLIC_URL); a deployer wanting a custom domain overrides this line.
+          url='{$core.vs.variables.$ghost_realm_public_scheme:value}://{$core.dns.domains.records.$ghost_dns:full_name}'
+          # External domain the site is served on; null uses the realm's default address.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Node environment; must be production so Ghost loads its production config layer.
+          NODE_ENV=production
+          # Bind address of the web server; 0.0.0.0 so the realm load balancer can reach it.
+          server__host=0.0.0.0
+          # TCP port the Ghost server listens on.
+          server__port=2368
+          # Log level: trace, debug, info, warn, error.
+          logging__level=info
+          # knex database driver: mysql2 for the provided MySQL-compatible database; better-sqlite3 (with database__connection__filename) for an embedded SQLite file instead.
+          database__client=mysql2
+          # Content directory (uploads, images, themes); must be writable and on persistent storage.
+          paths__contentPath=/var/lib/ghost/content
+          # JSON array of log transports; add "file" to also log under the content path's logs dir.
+          logging__transports='["stdout"]'
+          # Switched off (the plan's dependencies): Email delivery (SMTP or Mailgun) for member invites, password resets and newsletters.
+          # mail__transport: left unset - off without it.
+          # Switched off (the plan's dependencies): Redis cache.
+          # adapters__cache__active: left unset - off without it.
+          # Switched off (the plan's dependencies): S3-compatible object storage for uploads.
+          # storage__active: left unset - off without it.
+          # Switched off (the plan's dependencies): Ghost update check (updates.ghost.org).
+          updateCheck__url=''
+          # Switched off (the plan's dependencies): Ghost Explore directory ping (explore.ghost.org).
+          explore__update_url=''
+          # Switched off (the plan's dependencies): x402 machine (crypto) payments facilitator (facilitator.xpay.sh).
+          machinePayments__x402__enabled=false
+          database__connection__host='127.0.0.1'
+          database__connection__port='3306'
+          database__connection__user='app'
+          database__connection__database='app'
+          database__connection__password='{$core.secret.passwords.$ghost_mysql_password:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$ghost_realm_public_scheme:value}://{$core.dns.domains.records.$ghost_dns:full_name}'
+          "
+    ghost_mysql_sql:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/mysql/elementizer.sql
+      target:
+        kind: node
+        node: $core.compute.nodes.$ghost_node:uuid
+      owner: root
+      group: root
+      mode: '0600'
+      on_change:
+        kind: shell
+        command: if systemctl is-active --quiet mariadb; then mariadb < /etc/mysql/elementizer.sql; fi
+      body:
+        kind: text
+        content: |
+          f"
+          CREATE DATABASE IF NOT EXISTS app;
+          CREATE USER IF NOT EXISTS 'app'@'localhost' IDENTIFIED BY '{$core.secret.passwords.$ghost_mysql_password:value}';
+          CREATE USER IF NOT EXISTS 'app'@'127.0.0.1' IDENTIFIED BY '{$core.secret.passwords.$ghost_mysql_password:value}';
+          ALTER USER 'app'@'localhost' IDENTIFIED BY '{$core.secret.passwords.$ghost_mysql_password:value}';
+          ALTER USER 'app'@'127.0.0.1' IDENTIFIED BY '{$core.secret.passwords.$ghost_mysql_password:value}';
+          GRANT ALL PRIVILEGES ON app.* TO 'app'@'localhost', 'app'@'127.0.0.1';
+          "
+  $core.em.services:
+    ghost_ghost:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: ghost-ghost
+      path: /opt/ghost/exordos/images/run.sh deploy node index.js
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$ghost_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $ghost.imports.$core_lb.backend_pools:
+    ghost_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $ghost.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$ghost_node:default_network:ipv4
+        port: 2368
+        weight: 1
+  $core.dns.domains.records:
+    ghost_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$ghost_realm_public_record:value
+        address: $core.vs.variables.$ghost_realm_ingress_ipv4:value
+  $ghost.imports.$core_lb.vhosts:
+    ghost_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $ghost.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$ghost_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$ghost_http.routes:
+    ghost_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$ghost_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$ghost_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    ghost_mysql_password:
+      name: ghost_mysql_password
+      description: ghost mariadb password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+exports:
+  var_ghost_realm_public_record:
+    link: $core.vs.variables.$ghost_realm_public_record
+  var_ghost_realm_ingress_ipv4:
+    link: $core.vs.variables.$ghost_realm_ingress_ipv4
+  var_ghost_realm_public_scheme:
+    link: $core.vs.variables.$ghost_realm_public_scheme
+  elementizer_publication_pool_ghost_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$ghost_ui_pool
